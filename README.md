@@ -20,10 +20,7 @@ services:
       traefik.enable: true
       traefik.http.routers.rsip.rule: Host(`rsip.example.com`)
     logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: 3
+      driver: local
     ulimits:
       nofile:
         soft: 1048576

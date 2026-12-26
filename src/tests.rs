@@ -1,42 +1,40 @@
-use actix_web::test;
+use actix_web::test::{self, TestRequest};
 
 use super::*;
 
 #[actix_web::test]
-async fn test_health() {
+async fn health_returns_empty_ok() {
     let app = test::init_service(App::new().service(health)).await;
-    let req = test::TestRequest::get().uri("/health").to_request();
+    let req = TestRequest::with_uri("/health").to_request();
     let resp = test::call_service(&app, req).await;
 
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(resp.headers().is_empty());
-
-    let body = test::read_body(resp).await;
-    assert!(body.is_empty());
+    assert!(test::read_body(resp).await.is_empty());
 }
 
 #[actix_web::test]
-async fn test_get_client_ip() {
+async fn returns_first_forwarded_ip() {
     let app = test::init_service(App::new().service(get_client_ip)).await;
-    let req = test::TestRequest::default().insert_header((X_FORWARDED_FOR, "::2, 1.1.1.1")).to_request();
-    let resp = test::call_service(&app, req).await;
 
-    assert_eq!(resp.status(), StatusCode::OK);
+    for (xff, expected) in [("192.0.2.1", "192.0.2.1"), (" 2001:0db8::2 , 192.0.2.1", "2001:db8::2")] {
+        let req = TestRequest::default().insert_header((X_FORWARDED_FOR, xff)).to_request();
+        let resp = test::call_service(&app, req).await;
 
-    let body = test::read_body(resp).await;
-    let body = str::from_utf8(&body).unwrap_or_default();
-    assert_eq!(body, "::2");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(test::read_body(resp).await, expected);
+    }
 }
 
 #[actix_web::test]
-async fn test_get_client_ip_without_xff() {
+async fn falls_back_to_peer_when_first_forwarded_ip_is_missing_or_invalid() {
     let app = test::init_service(App::new().service(get_client_ip)).await;
-    let req = test::TestRequest::default().peer_addr("[::ffff:1.2.3.4]:5678".parse().expect("valid socket address")).to_request();
-    let resp = test::call_service(&app, req).await;
+    let peer = "[::ffff:192.0.2.1]:5678".parse().expect("valid socket address");
 
-    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    for req in [TestRequest::default(), TestRequest::default().insert_header((X_FORWARDED_FOR, "unknown, 192.0.2.2"))] {
+        let resp = test::call_service(&app, req.peer_addr(peer).to_request()).await;
 
-    let body = test::read_body(resp).await;
-    let body = str::from_utf8(&body).unwrap_or_default();
-    assert_eq!(body, "1.2.3.4");
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(test::read_body(resp).await, "192.0.2.1");
+    }
 }

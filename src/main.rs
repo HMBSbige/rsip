@@ -1,21 +1,25 @@
-use actix_web::http::{StatusCode, header::X_FORWARDED_FOR};
-use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, get};
+use actix_web::http::StatusCode;
+use actix_web::http::header::{HeaderMap, X_FORWARDED_FOR};
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get};
 use std::env;
 use std::net::{IpAddr, Ipv6Addr};
 
 #[get("/health")]
-async fn health() -> impl Responder {
-    HttpResponse::Ok()
+async fn health() -> HttpResponse {
+    HttpResponse::new(StatusCode::OK)
+}
+
+fn forwarded_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    let value = headers.get(X_FORWARDED_FOR)?.to_str().ok()?;
+    value.split(',').next()?.trim_ascii().parse().ok()
 }
 
 #[get("/")]
 async fn get_client_ip(req: HttpRequest) -> (String, StatusCode) {
-    let xff = req.headers().get(X_FORWARDED_FOR).and_then(|v| v.to_str().ok()?.split(',').next()?.trim().parse::<IpAddr>().ok());
-    if let Some(ip) = xff {
+    if let Some(ip) = forwarded_ip(req.headers()) {
         return (ip.to_string(), StatusCode::OK);
     }
 
-    // unreachable!()
     let peer = req.peer_addr().map_or_default(|addr| addr.ip().to_canonical().to_string());
     (peer, StatusCode::INTERNAL_SERVER_ERROR)
 }
